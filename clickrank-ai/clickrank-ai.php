@@ -3,7 +3,7 @@
  * Plugin Name:      ClickRank - Ai SEO automation
  * Plugin URI:       https://clickrank.ai/wordpress
  * Description:      Integrates WordPress with the ClickRank.ai platform for AI-powered SEO automation, including titles, metas, schema, and more.
- * Version:          3.4.0
+ * Version:          3.4.1
  * Author:           ClickRank.ai
  * Author URI:       https://clickrank.ai/
  * License:          GPLv2 or later
@@ -22,7 +22,7 @@ if ( ! defined( 'WPINC' ) ) {
 /**
  * Define constants for the plugin.
  */
-define( 'CLICKRANK_AI_VERSION', '3.4.0' );
+define( 'CLICKRANK_AI_VERSION', '3.4.1' );
 define( 'CLICKRANK_AI_PLUGIN_DIR', plugin_dir_path( __FILE__ ) );
 define( 'CLICKRANK_AI_PLUGIN_URL', plugin_dir_url( __FILE__ ) );
 define( 'CLICKRANK_AI_MENU_SLUG', 'clickrank-ai' );

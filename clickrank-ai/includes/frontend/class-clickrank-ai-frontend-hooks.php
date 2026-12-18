@@ -459,6 +459,11 @@ class ClickRank_AI_Frontend_Hooks {
 	 * Process image alt attributes safely
 	 */
 	private function process_image_alt_attributes( $content ) {
+		// Only images from the media library (class wp-image-ID) can have an alt to apply.
+		if ( false === stripos( $content, 'wp-image-' ) ) {
+			return $content;
+		}
+
 		// Use DOMDocument for safer HTML parsing
 		if ( class_exists( 'DOMDocument' ) ) {
 			return $this->process_images_with_dom( $content );
@@ -469,26 +474,35 @@ class ClickRank_AI_Frontend_Hooks {
 
 	/**
 	 * Process images using DOMDocument (safer)
+	 *
+	 * The content is often one block (a header, a footer, a reusable block), not a
+	 * page: the same fragment has to come back, with nothing wrapped around it, and
+	 * untouched when no alt changes.
 	 */
 	private function process_images_with_dom( $content ) {
-		libxml_use_internal_errors( true );
-		$dom = new DOMDocument();
-		$dom->loadHTML( '<?xml encoding="UTF-8">' . $content, LIBXML_HTML_NOIMPLIED | LIBXML_HTML_NODEFDTD );
-		
-		$images = $dom->getElementsByTagName( 'img' );
-		foreach ( $images as $img ) {
-			$class = $img->getAttribute( 'class' );
-			if ( preg_match( '/wp-image-(\d+)/', $class, $matches ) ) {
-				$attachment_id = (int) $matches[1];
-				$correct_alt = get_post_meta( $attachment_id, '_wp_attachment_image_alt', true );
-				
-				if ( ! empty( $correct_alt ) ) {
-					$img->setAttribute( 'alt', esc_attr( $correct_alt ) );
+		return ClickRank_AI_Html_Fragment::edit(
+			$content,
+			function ( DOMDocument $dom, callable $to_utf8 ) {
+				$changed = false;
+
+				foreach ( $dom->getElementsByTagName( 'img' ) as $img ) {
+					if ( ! preg_match( '/wp-image-(\d+)/', $img->getAttribute( 'class' ), $matches ) ) {
+						continue;
+					}
+
+					$correct_alt = (string) $to_utf8( (string) get_post_meta( (int) $matches[1], '_wp_attachment_image_alt', true ) );
+
+					// setAttribute() escapes on output; esc_attr() here would escape twice.
+					if ( '' !== $correct_alt && $img->getAttribute( 'alt' ) !== $correct_alt ) {
+						$img->setAttribute( 'alt', $correct_alt );
+						$changed = true;
+					}
 				}
-			}
-		}
-		
-		return $dom->saveHTML();
+
+				return $changed;
+			},
+			get_bloginfo( 'charset' )
+		);
 	}
 
 	/**

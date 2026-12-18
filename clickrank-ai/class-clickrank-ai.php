@@ -33,6 +33,7 @@ class ClickRank_AI {
 		require_once CLICKRANK_AI_PLUGIN_DIR . 'includes/utils/class-clickrank-ai-seo-compat.php';
 		require_once CLICKRANK_AI_PLUGIN_DIR . 'includes/utils/class-clickrank-ai-seo-data-manager.php';
 		require_once CLICKRANK_AI_PLUGIN_DIR . 'includes/utils/class-clickrank-ai-migration.php';
+		require_once CLICKRANK_AI_PLUGIN_DIR . 'includes/utils/class-clickrank-ai-html-fragment.php';
 
 		// Admin functionality
 		require_once CLICKRANK_AI_PLUGIN_DIR . 'includes/admin/class-clickrank-ai-settings.php';

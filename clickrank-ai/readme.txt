@@ -3,7 +3,7 @@ Contributors: clickrank
 Tags: seo, ai, automation, SEO automation,wordpress SEP, title, meta description, taxonomy, categories, tags 
 Requires at least: 5.8
 Tested up to: 6.8
-Stable tag: 3.4.0
+Stable tag: 3.4.1
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -84,6 +84,12 @@ The `uninstall.php` script will clean up all plugin data, including your saved A
 3.  The detailed Logs tab, showing a transparent history of all webhook activity from the ClickRank.ai platform.
 
 == Changelog ==
+
+= 3.4.1 =
+* Bugfix: Stray text such as `<?xml encoding="UTF-8">` or `</body></html>?>` no longer appears in the page (for example between a block-built header and the content). Applying image alt text now gives back the same piece of content it was handed, with nothing wrapped around it.
+* Bugfix: Content is left exactly as it was when no image alt text needs to change.
+* Bugfix: Image alt text containing `&` or quotes is no longer escaped twice.
+* Bugfix: Sites using a charset other than UTF-8 keep their text intact when alt text is applied.
 
 = 3.4.0 =
 * New: ClickRank can publish the articles it writes as WordPress posts (title, body, excerpt, tags, featured image, SEO title and description for Yoast, Rank Math and All in One SEO, and JSON-LD).
@@ -170,6 +176,9 @@ The `uninstall.php` script will clean up all plugin data, including your saved A
 * Major Refactor: Complete rewrite for a more professional and scalable architecture.
 
 == Upgrade Notice ==
+
+= 3.4.1 =
+Fixes stray text (`</body></html>?>`) that 3.4.0 could print between the header and the content on sites whose header or footer is built from blocks. Recommended for everyone on 3.4.0.
 
 = 3.3.5 =
 Critical update! Fixes duplicate meta tags, schema, and canonical URLs that could hurt your SEO. This update ensures only one of each meta tag appears on your pages, improving search engine rankings and social media sharing. Highly recommended for all users!
