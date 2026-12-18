@@ -52,7 +52,19 @@ class ClickRank_AI_Webhook_Handler {
 	public function handle_request( WP_REST_Request $request ) {
 		$params = $request->get_json_params();
 
-		if ( ! is_array( $params ) || empty( $params['page_url'] ) ) {
+		if ( ! is_array( $params ) ) {
+			return $this->error_response( 'Invalid request data', 400 );
+		}
+
+		// An alt text for an image on every page comes without a page.
+		if ( empty( $params['page_url'] ) ) {
+			$params = $this->sanitize_params( $params + [ 'page_url' => '' ] );
+			if ( isset( $params['action'] ) && 'revert' === $params['action'] && ! empty( $params['target']['image_url'] ) ) {
+				return $this->revert_image_everywhere( $params['target']['image_url'] );
+			}
+			if ( ! empty( $params['image_optimizations'] ) ) {
+				return $this->update_images_only( $params );
+			}
 			return $this->error_response( 'Invalid request data', 400 );
 		}
 
@@ -127,20 +139,30 @@ class ClickRank_AI_Webhook_Handler {
 			return [ 'type' => 'homepage' ];
 		}
 
-		// Try to find post by URL - WordPress handles permalink structures
-		$post_id = url_to_postid( $url );
-		if ( $post_id ) {
-			return [ 'type' => 'post', 'id' => $post_id ];
+		// Try to find post by URL - WordPress handles permalink structures.
+		// The crawled address may differ from WordPress's own in scheme or
+		// host (http, www, an old domain): ask again on the site's own host.
+		$candidates = array_unique( [ $url, $this->on_site_host( $url ) ] );
+		foreach ( $candidates as $candidate ) {
+			$post_id = url_to_postid( $candidate );
+			if ( $post_id ) {
+				return [ 'type' => 'post', 'id' => $post_id ];
+			}
 		}
 
-		// Try direct slug lookup for posts
+		// Last path part as a slug, only among public, published content.
+		// WordPress keeps non-Latin slugs percent-encoded and lower-case.
 		$slug = basename( rtrim( $url_path, '/' ) );
 		if ( $slug ) {
 			global $wpdb;
-			$post_id = $wpdb->get_var( $wpdb->prepare(
-				"SELECT ID FROM {$wpdb->posts} WHERE post_name = %s AND post_status = 'publish' ORDER BY post_date DESC LIMIT 1",
-				$slug
-			) );
+			$types   = array_values( get_post_types( [ 'public' => true ], 'names' ) );
+			$slugs   = array_unique( [ $slug, strtolower( rawurlencode( rawurldecode( $slug ) ) ), sanitize_title( rawurldecode( $slug ) ) ] );
+			$in_type = implode( ',', array_fill( 0, count( $types ), '%s' ) );
+			$in_slug = implode( ',', array_fill( 0, count( $slugs ), '%s' ) );
+			$post_id = $types ? $wpdb->get_var( $wpdb->prepare(
+				"SELECT ID FROM {$wpdb->posts} WHERE post_name IN ({$in_slug}) AND post_status = 'publish' AND post_type IN ({$in_type}) ORDER BY (post_type = 'page') DESC, post_date DESC LIMIT 1", // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders
+				array_merge( $slugs, $types )
+			) ) : null;
 			if ( $post_id ) {
 				return [ 'type' => 'post', 'id' => (int) $post_id ];
 			}
@@ -177,6 +199,17 @@ class ClickRank_AI_Webhook_Handler {
 		}
 
 		return [ 'type' => 'unknown' ];
+	}
+
+	/** The same address on the site's own scheme and host, so url_to_postid() recognises it. */
+	private function on_site_host( $url ) {
+		$home  = wp_parse_url( home_url() );
+		$parts = wp_parse_url( $url );
+		if ( empty( $home['host'] ) || empty( $parts['path'] ) ) {
+			return $url;
+		}
+		return ( $home['scheme'] ?? 'https' ) . '://' . $home['host'] . ( isset( $home['port'] ) ? ':' . $home['port'] : '' )
+			. $parts['path'] . ( isset( $parts['query'] ) ? '?' . $parts['query'] : '' );
 	}
 
 	/**
@@ -252,6 +285,7 @@ class ClickRank_AI_Webhook_Handler {
 			$updated[] = 'canonical';
 		}
 
+		ClickRank_AI_SEO_Compat::purge_caches( (int) get_option( 'page_on_front' ) );
 		return $this->success_response( 'Homepage updated', [ 'fields' => $updated ] );
 	}
 
@@ -337,9 +371,30 @@ class ClickRank_AI_Webhook_Handler {
 			$updated[] = 'links';
 		}
 
-		// Save revert data
+		// Keep the site's own value from before ClickRank's first change: a
+		// later apply must not replace it with ClickRank's earlier value.
 		if ( ! empty( $revert_data ) ) {
-			update_post_meta( $post_id, '_clickrank_ai_revert_data', $revert_data );
+			$stored = get_post_meta( $post_id, '_clickrank_ai_revert_data', true );
+			$stored = is_array( $stored ) ? $stored : [];
+			foreach ( $revert_data as $field => $value ) {
+				if ( 'image_optimizations' === $field ) {
+					$images = isset( $stored['image_optimizations'] ) && is_array( $stored['image_optimizations'] ) ? $stored['image_optimizations'] : [];
+					$known  = wp_list_pluck( $images, 'image_url' );
+					foreach ( $value as $image ) {
+						if ( ! in_array( $image['image_url'], $known, true ) ) {
+							$images[] = $image;
+						}
+					}
+					$stored['image_optimizations'] = $images;
+				} elseif ( ! array_key_exists( $field, $stored ) ) {
+					$stored[ $field ] = $value;
+				}
+			}
+			update_post_meta( $post_id, '_clickrank_ai_revert_data', $stored );
+		}
+
+		if ( ! empty( $updated ) ) {
+			ClickRank_AI_SEO_Compat::purge_caches( $post_id );
 		}
 
 		return empty( $updated ) 
@@ -425,8 +480,9 @@ class ClickRank_AI_Webhook_Handler {
 		// PHASE 2 FIX: Revert from URL table first
 		require_once CLICKRANK_AI_PLUGIN_DIR . 'includes/utils/class-clickrank-ai-seo-data-manager.php';
 
+		// An image revert touches only that image: with no fields the URL table would revert every field.
 		$fields = $params['fields'] ?? [];
-		$url_reverted = ClickRank_AI_SEO_Data_Manager::revert_seo_data( $page_url, $fields );
+		$url_reverted = empty( $params['target'] ) ? ClickRank_AI_SEO_Data_Manager::revert_seo_data( $page_url, $fields ) : false;
 
 		if ( $url_reverted ) {
 			ClickRank_AI_Logger::info( "Reverted SEO data from URL table for: {$page_url}" );
@@ -434,6 +490,13 @@ class ClickRank_AI_Webhook_Handler {
 
 		// Also try to revert post meta (optional, for backward compatibility)
 		$content = $this->resolve_content( $page_url );
+
+		// One image: only a post keeps per-image undo data; elsewhere look for it by the image.
+		if ( ! empty( $params['target']['image_url'] ) ) {
+			return 'post' === $content['type']
+				? $this->revert_post( $content['id'], $params )
+				: $this->revert_image_everywhere( $params['target']['image_url'] );
+		}
 
 		if ( $content['type'] === 'homepage' ) {
 			return $this->revert_homepage( $params );
@@ -519,7 +582,29 @@ class ClickRank_AI_Webhook_Handler {
 
 		$compat = new ClickRank_AI_SEO_Compat();
 		$reverted = [];
-		$fields = $params['fields'] ?? array_keys( $revert_data );
+
+		// One image: only that image goes back.
+		if ( ! empty( $params['target']['image_url'] ) ) {
+			$url    = $params['target']['image_url'];
+			$images = isset( $revert_data['image_optimizations'] ) && is_array( $revert_data['image_optimizations'] ) ? $revert_data['image_optimizations'] : [];
+			$match  = array_values( array_filter( $images, function ( $image ) use ( $url ) {
+				return $image['image_url'] === $url;
+			} ) );
+			if ( ! $match ) {
+				return $this->error_response( 'No revert data for this image', 404 );
+			}
+			$this->revert_images( $match );
+			$revert_data['image_optimizations'] = array_values( array_filter( $images, function ( $image ) use ( $url ) {
+				return $image['image_url'] !== $url;
+			} ) );
+			if ( ! $revert_data['image_optimizations'] ) {
+				unset( $revert_data['image_optimizations'] );
+			}
+			$this->store_revert_data( $post_id, $revert_data );
+			return $this->success_response( "Post {$post_id} image reverted", [ 'fields' => [ 'images' ] ] );
+		}
+
+		$fields = ! empty( $params['fields'] ) ? $params['fields'] : array_keys( $revert_data );
 
 		foreach ( $fields as $field ) {
 			$field_key = ( $field === 'post_title' ) ? 'page_title' : $field;
@@ -554,6 +639,12 @@ class ClickRank_AI_Webhook_Handler {
 					}
 					break;
 			}
+			// Reverted: the next apply saves the site's value afresh.
+			unset( $revert_data[ $field_key ] );
+		}
+		$this->store_revert_data( $post_id, $revert_data );
+		if ( ! empty( $reverted ) ) {
+			ClickRank_AI_SEO_Compat::purge_caches( $post_id );
 		}
 
 		return empty( $reverted )
@@ -599,6 +690,14 @@ class ClickRank_AI_Webhook_Handler {
 		}
 
 		$results = $this->update_images( $params['image_optimizations'] );
+		$global  = get_option( '_clickrank_ai_global_image_revert', [] );
+		$global  = is_array( $global ) ? $global : [];
+		foreach ( $results['revert_data'] as $image ) {
+			if ( ! isset( $global[ $image['image_url'] ] ) ) {
+				$global[ $image['image_url'] ] = $image;
+			}
+		}
+		update_option( '_clickrank_ai_global_image_revert', $global, false );
 		return $results['updated'] > 0 
 			? $this->success_response( 'Images updated', [ 'count' => $results['updated'] ] )
 			: $this->error_response( 'No images updated', 400 );
@@ -634,14 +733,46 @@ class ClickRank_AI_Webhook_Handler {
 				$updated++;
 			}
 
-			// Update title
-			if ( isset( $opt['new_title'] ) ) {
+			// Update title (ClickRank 2026-12 sends none: an alt text is not a media title)
+			if ( isset( $opt['new_title'] ) && '' !== $opt['new_title'] ) {
 				wp_update_post( [ 'ID' => $attachment_id, 'post_title' => $opt['new_title'] ] );
 				$updated++;
 			}
 		}
 
 		return [ 'updated' => $updated, 'revert_data' => $revert_data ];
+	}
+
+	/** Saves what is left to undo on a post, or removes the key when nothing is. */
+	private function store_revert_data( $post_id, $revert_data ) {
+		if ( empty( $revert_data ) ) {
+			delete_post_meta( $post_id, '_clickrank_ai_revert_data' );
+		} else {
+			update_post_meta( $post_id, '_clickrank_ai_revert_data', $revert_data );
+		}
+	}
+
+	/** Undoes an image alt set for every page: the original is found on whichever post saved it. */
+	private function revert_image_everywhere( $image_url ) {
+		global $wpdb;
+		// The alt set for every page kept the site's own first: it wins over a page's later undo data.
+		$global = get_option( '_clickrank_ai_global_image_revert', [] );
+		if ( is_array( $global ) && isset( $global[ $image_url ] ) ) {
+			$this->revert_images( [ $global[ $image_url ] ] );
+			unset( $global[ $image_url ] );
+			update_option( '_clickrank_ai_global_image_revert', $global, false );
+			return $this->success_response( 'Image reverted', [ 'fields' => [ 'images' ] ] );
+		}
+
+		$like     = '%' . $wpdb->esc_like( $image_url ) . '%';
+		$post_ids = $wpdb->get_col( $wpdb->prepare( "SELECT post_id FROM {$wpdb->postmeta} WHERE meta_key = '_clickrank_ai_revert_data' AND meta_value LIKE %s LIMIT 50", $like ) );
+		foreach ( $post_ids as $post_id ) {
+			$response = $this->revert_post( (int) $post_id, [ 'target' => [ 'image_url' => $image_url ] ] );
+			if ( $response->get_status() < 300 ) {
+				return $response;
+			}
+		}
+		return $this->error_response( 'No revert data for this image', 404 );
 	}
 
 	/**
@@ -684,6 +815,9 @@ class ClickRank_AI_Webhook_Handler {
 		}
 		if ( isset( $params['term_name'] ) ) {
 			$sanitized['term_name'] = sanitize_text_field( $params['term_name'] );
+		}
+		if ( isset( $params['target']['image_url'] ) && is_string( $params['target']['image_url'] ) ) {
+			$sanitized['target'] = [ 'type' => 'image_in_content', 'image_url' => esc_url_raw( $params['target']['image_url'] ) ];
 		}
 		if ( isset( $params['fields'] ) && is_array( $params['fields'] ) ) {
 			$sanitized['fields'] = array_map( 'sanitize_key', $params['fields'] );

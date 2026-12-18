@@ -391,16 +391,19 @@ class ClickRank_AI_Frontend_Hooks {
 				if ( empty( $schema ) ) {
 					$schema = get_post_meta( $post_id, '_clickrank_ai_page_schema', true );
 				}
+				// Only fields ClickRank keeps itself: a value in the SEO plugin's own field
+				// (Yoast, Rank Math…) is printed by that plugin, so printing it again would
+				// only move and duplicate its tags.
 				if ( empty( $description ) ) {
 					$meta_key = $this->compat->get_seo_meta_key( 'description' );
-					$description = get_post_meta( $post_id, $meta_key, true );
+					$description = ClickRank_AI_SEO_Compat::is_own_key( $meta_key ) ? get_post_meta( $post_id, $meta_key, true ) : '';
 				}
 				if ( empty( $canonical ) ) {
 					$canonical = get_post_meta( $post_id, '_clickrank_ai_canonical_url', true );
 				}
 				if ( empty( $title ) ) {
 					$meta_key = $this->compat->get_seo_meta_key( 'title' );
-					$title = get_post_meta( $post_id, $meta_key, true );
+					$title = ClickRank_AI_SEO_Compat::is_own_key( $meta_key ) ? get_post_meta( $post_id, $meta_key, true ) : '';
 				}
 			} elseif ( is_category() || is_tag() || is_tax() ) {
 				$term_id = get_queried_object_id();
@@ -411,13 +414,10 @@ class ClickRank_AI_Frontend_Hooks {
 				}
 				if ( empty( $description ) && $term ) {
 					$meta_key = $this->compat->get_taxonomy_meta_key( 'description', $term->taxonomy );
-					$description = get_term_meta( $term_id, $meta_key, true );
+					$description = ClickRank_AI_SEO_Compat::is_own_key( $meta_key ) ? get_term_meta( $term_id, $meta_key, true ) : '';
 				}
 				if ( empty( $canonical ) ) {
 					$canonical = get_term_meta( $term_id, '_clickrank_ai_canonical_url', true );
-				}
-				if ( empty( $title ) && $term ) {
-					$title = $term->name;
 				}
 			}
 		}

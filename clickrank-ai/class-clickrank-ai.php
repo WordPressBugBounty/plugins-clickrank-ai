@@ -44,6 +44,7 @@ class ClickRank_AI {
 		// API functionality
 		require_once CLICKRANK_AI_PLUGIN_DIR . 'includes/api/class-clickrank-ai-api-sender.php';
 		require_once CLICKRANK_AI_PLUGIN_DIR . 'includes/api/class-clickrank-ai-webhook-handler.php';
+		require_once CLICKRANK_AI_PLUGIN_DIR . 'includes/api/class-clickrank-ai-article-publisher.php';
 	}
 
 	/**
@@ -74,10 +75,35 @@ class ClickRank_AI {
 		// API hooks
 		$webhook_handler = new ClickRank_AI_Webhook_Handler();
 		add_action( 'rest_api_init', [ $webhook_handler, 'register_routes' ] );
+		$article_publisher = new ClickRank_AI_Article_Publisher( $webhook_handler );
+		add_action( 'rest_api_init', [ $article_publisher, 'register_routes' ] );
+
+		// Automatic updates, offered once (admin_init: after an upgrade or an activation).
+		add_action( 'admin_init', [ $this, 'maybe_enable_auto_updates' ] );
 
 		// Maintenance hooks
 		add_action( 'clickrank_ai_cleanup_logs', [ $this, 'cleanup_logs' ] );
 		add_action( 'clickrank_ai_health_check', [ $this, 'health_check' ] );
+	}
+
+	/**
+	 * Turns on WordPress's automatic updates for this plugin once (3.4.0), so
+	 * every site gets fixes without anyone pressing Update. It is the same
+	 * switch as "Enable auto-updates" on the Plugins screen: an administrator
+	 * who turns it off there keeps it off.
+	 */
+	public function maybe_enable_auto_updates() {
+		if ( get_option( 'clickrank_ai_auto_update_offered' ) ) {
+			return;
+		}
+		$plugin = plugin_basename( CLICKRANK_AI_PLUGIN_DIR . 'clickrank-ai.php' );
+		$auto   = (array) get_site_option( 'auto_update_plugins', [] );
+		if ( ! in_array( $plugin, $auto, true ) ) {
+			$auto[] = $plugin;
+			update_site_option( 'auto_update_plugins', array_values( $auto ) );
+			ClickRank_AI_Logger::info( 'Automatic updates turned on for the ClickRank plugin' );
+		}
+		update_option( 'clickrank_ai_auto_update_offered', CLICKRANK_AI_VERSION, false );
 	}
 
 	/**
@@ -131,6 +157,7 @@ class ClickRank_AI {
 	 * Perform health check
 	 */
 	public function health_check() {
+		$this->maybe_enable_auto_updates(); // also on sites whose admin is rarely opened
 		$api_key = get_option( 'clickrank_ai_api_key' );
 		if ( empty( $api_key ) ) {
 			return;
@@ -142,6 +169,10 @@ class ClickRank_AI {
 		if ( $result ) {
 			set_transient( 'clickrank_ai_last_health_check', time(), DAY_IN_SECONDS );
 			ClickRank_AI_Logger::debug( 'Health check passed' );
+
+			// Pull what changed in ClickRank since the last sync: a change whose push was
+			// blocked (firewall, downtime) reaches the site this way within half a day.
+			ClickRank_AI_API_Sender::sync_data( $api_key );
 		} else {
 			ClickRank_AI_Logger::warning( 'Health check failed: unable to connect to ClickRank.ai' );
 		}

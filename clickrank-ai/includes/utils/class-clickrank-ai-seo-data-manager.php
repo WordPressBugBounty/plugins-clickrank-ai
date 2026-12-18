@@ -74,6 +74,19 @@ class ClickRank_AI_SEO_Data_Manager {
 	 * @return string Normalized URL
 	 */
 	public static function normalize_url( $url ) {
+		// Non-Latin bytes are percent-encoded first: parse_url turns some of them into "_".
+		$key = self::normalize_raw( preg_replace_callback( '/[^\x00-\x7F]+/', function ( $m ) {
+			return rawurlencode( $m[0] );
+		}, (string) $url ) );
+
+		// One spelling for escapes: WordPress's permalinks use lower case (%d9).
+		return preg_replace_callback( '/%[0-9A-F]{2}/i', function ( $m ) {
+			return strtolower( $m[0] );
+		}, $key );
+	}
+
+	/** The key as 3.3.5 built it, straight from parse_url. */
+	private static function normalize_raw( $url ) {
 		// Parse URL
 		$parsed = wp_parse_url( $url );
 
@@ -101,6 +114,58 @@ class ClickRank_AI_SEO_Data_Manager {
 	}
 
 	/**
+	 * Every stored key the same page may have: http or https, with or without
+	 * www, the path as sent or percent-encoded (non-Latin slugs). ClickRank
+	 * sends the crawled address; WordPress looks up its own permalink. Up to
+	 * 3.3.5 only the exact key matched, so a fix saved for http://www.… was
+	 * never served on https://….
+	 *
+	 * @return string[]
+	 */
+	public static function key_candidates( $url ) {
+		// The key as 3.3.5 stored it (parse_url turns some non-Latin bytes into "_"), then the
+		// address with those bytes percent-encoded first, so they survive parsing.
+		$legacy = self::normalize_raw( $url );
+		$key    = self::normalize_url( $url );
+		if ( ! preg_match( '#^(?:[a-z][a-z0-9+.-]*://)?([^/]*)(/.*)$#i', $key, $m ) ) {
+			return [ $key ];
+		}
+		$host  = preg_replace( '/^www\./', '', $m[1] );
+		$paths = array_unique( [
+			$m[2],
+			rawurldecode( $m[2] ),
+			implode( '/', array_map( function ( $part ) {
+				return strtolower( rawurlencode( rawurldecode( $part ) ) );
+			}, explode( '/', $m[2] ) ) ),
+			preg_replace_callback( '/%[0-9a-f]{2}/', function ( $e ) {
+				return strtoupper( $e[0] );
+			}, $m[2] ),
+		] );
+		$keys = [ $legacy, $key ];
+		foreach ( [ 'https://', 'http://' ] as $scheme ) {
+			foreach ( [ $host, 'www.' . $host ] as $h ) {
+				foreach ( $paths as $path ) {
+					$keys[] = $scheme . $h . $path;
+				}
+			}
+		}
+		return array_values( array_unique( $keys ) );
+	}
+
+	/** The row for a page under any of its keys, the exact one first. */
+	private static function find_row( $page_url ) {
+		global $wpdb;
+		$table_name = self::get_table_name();
+		$keys       = self::key_candidates( $page_url );
+		$in         = implode( ',', array_fill( 0, count( $keys ), '%s' ) );
+
+		return $wpdb->get_row( $wpdb->prepare(
+			"SELECT * FROM {$table_name} WHERE page_url_normalized IN ({$in}) ORDER BY (page_url_normalized = %s) DESC, updated_at DESC LIMIT 1", // phpcs:ignore WordPress.DB.PreparedSQLPlaceholders
+			array_merge( $keys, [ $keys[0] ] )
+		) );
+	}
+
+	/**
 	 * Save or update SEO data for a URL
 	 *
 	 * @param string $page_url The page URL
@@ -116,10 +181,7 @@ class ClickRank_AI_SEO_Data_Manager {
 		$normalized_url = self::normalize_url( $page_url );
 
 		// Check if record exists
-		$existing = $wpdb->get_row( $wpdb->prepare(
-			"SELECT * FROM {$table_name} WHERE page_url_normalized = %s",
-			$normalized_url
-		) );
+		$existing = self::find_row( $page_url );
 
 		// Prepare data for insertion/update
 		$save_data = [
@@ -166,6 +228,8 @@ class ClickRank_AI_SEO_Data_Manager {
 		}
 
 		if ( $existing ) {
+			// The row keeps its own key: another spelling of the page's address may belong to another row (unique index).
+			unset( $save_data['page_url_normalized'], $save_data['page_url'] );
 			// Update existing record
 			$result = $wpdb->update(
 				$table_name,
@@ -204,10 +268,7 @@ class ClickRank_AI_SEO_Data_Manager {
 
 		$normalized_url = self::normalize_url( $page_url );
 
-		$data = $wpdb->get_row( $wpdb->prepare(
-			"SELECT * FROM {$table_name} WHERE page_url_normalized = %s",
-			$normalized_url
-		) );
+		$data = self::find_row( $page_url );
 
 		return $data;
 	}
@@ -269,20 +330,21 @@ class ClickRank_AI_SEO_Data_Manager {
 		$normalized_url = self::normalize_url( $page_url );
 
 		// Get existing record
-		$existing = $wpdb->get_row( $wpdb->prepare(
-			"SELECT * FROM {$table_name} WHERE page_url_normalized = %s",
-			$normalized_url
-		) );
+		$existing = self::find_row( $page_url );
 
 		if ( ! $existing ) {
 			return false;
 		}
 
-		// Build revert data
+		// A row holds ClickRank's overrides only. Reverting a field removes
+		// ClickRank's value, so the page shows the site's own again. (Up to
+		// 3.3.5 it restored an "original" that a first apply never saved,
+		// so a reverted field kept being served.)
 		$revert_data = [];
 
 		$field_map = [
 			'page_title' => 'original_title',
+			'post_title' => 'original_title',
 			'meta_description' => 'original_description',
 			'canonical_url' => 'original_canonical',
 			'page_schema' => 'original_schema'
@@ -290,17 +352,14 @@ class ClickRank_AI_SEO_Data_Manager {
 
 		// If no specific fields, revert all
 		if ( empty( $fields ) ) {
-			$fields = array_keys( $field_map );
+			$fields = [ 'page_title', 'meta_description', 'canonical_url', 'page_schema' ];
 		}
 
 		foreach ( $fields as $field ) {
 			if ( isset( $field_map[ $field ] ) ) {
-				$original_field = $field_map[ $field ];
-				if ( isset( $existing->$original_field ) ) {
-					$revert_data[ $field ] = $existing->$original_field;
-					// Clear the original backup after reverting
-					$revert_data[ $original_field ] = null;
-				}
+				$column                                  = 'post_title' === $field ? 'page_title' : $field;
+				$revert_data[ $column ]                  = null;
+				$revert_data[ $field_map[ $field ] ]     = null;
 			}
 		}
 

@@ -99,16 +99,15 @@ class ClickRank_AI_SEO_Compat {
 		}
 
 		// Check for ClickRank AI data first, then SEO plugin data (for webhook compatibility)
-		$title = get_post_meta( $post_id, '_clickrank_ai_seo_title', true );
-		if ( empty( $title ) ) {
-			$title_key = $this->get_seo_meta_key( 'title' );
-			$title = get_post_meta( $post_id, $title_key, true );
-		}
-
+		// Only ClickRank's own fields: what it saved into an SEO plugin's field, that plugin
+		// already prints (overriding it with itself only added a title script).
+		$title       = get_post_meta( $post_id, '_clickrank_ai_seo_title', true );
 		$description = get_post_meta( $post_id, '_clickrank_ai_meta_description', true );
-		if ( empty( $description ) ) {
-			$desc_key = $this->get_seo_meta_key( 'description' );
-			$description = get_post_meta( $post_id, $desc_key, true );
+		if ( empty( $title ) && self::is_own_key( $this->get_seo_meta_key( 'title' ) ) ) {
+			$title = get_post_meta( $post_id, $this->get_seo_meta_key( 'title' ), true );
+		}
+		if ( empty( $description ) && self::is_own_key( $this->get_seo_meta_key( 'description' ) ) ) {
+			$description = get_post_meta( $post_id, $this->get_seo_meta_key( 'description' ), true );
 		}
 
 		// Only override if we have actual content AND it doesn't contain template variables
@@ -163,6 +162,12 @@ class ClickRank_AI_SEO_Compat {
 		}
 		if ( function_exists( 'aioseo' ) ) {
 			return $is_title ? 'aioseo_title' : 'aioseo_description';
+		}
+		if ( defined( 'SEOPRESS_VERSION' ) ) {
+			return $is_title ? '_seopress_titles_title' : '_seopress_titles_desc';
+		}
+		if ( defined( 'THE_SEO_FRAMEWORK_VERSION' ) ) {
+			return $is_title ? '_genesis_title' : '_genesis_description';
 		}
 
 		// Fallback meta key.
@@ -226,6 +231,21 @@ class ClickRank_AI_SEO_Compat {
 			}, $max_priority );
 		}
 
+		// SEOPress and The SEO Framework
+		if ( defined( 'SEOPRESS_VERSION' ) ) {
+			add_filter( 'seopress_titles_title', function() use ( $clean_title ) {
+				return $clean_title;
+			}, $max_priority );
+		}
+		if ( defined( 'THE_SEO_FRAMEWORK_VERSION' ) ) {
+			add_filter( 'the_seo_framework_title_from_generation', function() use ( $clean_title ) {
+				return $clean_title;
+			}, $max_priority );
+			add_filter( 'the_seo_framework_title_from_custom_field', function() use ( $clean_title ) {
+				return $clean_title;
+			}, $max_priority );
+		}
+
 		// WordPress core title overrides with absolute maximum priority
 		add_filter( 'pre_get_document_title', function() use ( $clean_title ) {
 			return $clean_title;
@@ -250,7 +270,7 @@ class ClickRank_AI_SEO_Compat {
 				?>
 				<script>
 				document.addEventListener('DOMContentLoaded', function() {
-					document.title = <?php echo wp_json_encode( $clean_title ); ?>;
+					document.title = <?php echo wp_json_encode( $clean_title, JSON_HEX_TAG ); ?>;
 				});
 				</script>
 				<?php
@@ -300,6 +320,20 @@ class ClickRank_AI_SEO_Compat {
 		}
 		
 		// All in One SEO description overrides
+		if ( defined( 'SEOPRESS_VERSION' ) ) {
+			add_filter( 'seopress_titles_desc', function() use ( $clean_description ) {
+				return $clean_description;
+			}, $max_priority );
+		}
+		if ( defined( 'THE_SEO_FRAMEWORK_VERSION' ) ) {
+			add_filter( 'the_seo_framework_custom_field_description', function() use ( $clean_description ) {
+				return $clean_description;
+			}, $max_priority );
+			add_filter( 'the_seo_framework_generated_description', function() use ( $clean_description ) {
+				return $clean_description;
+			}, $max_priority );
+		}
+
 		if ( function_exists( 'aioseo' ) ) {
 			add_filter( 'aioseo_description', function() use ( $clean_description ) {
 				return $clean_description;
@@ -318,6 +352,16 @@ class ClickRank_AI_SEO_Compat {
 
 
 	/**
+	 * Whether ClickRank must print a meta key's value itself: its own keys, and
+	 * All in One SEO's, which AIOSEO 4 never reads (it keeps its own table).
+	 * Yoast, Rank Math, SEOPress and The SEO Framework print their fields
+	 * themselves; printing them again only moved and duplicated their tags.
+	 */
+	public static function is_own_key( $meta_key ) {
+		return 0 === strpos( (string) $meta_key, '_clickrank_ai_' ) || in_array( $meta_key, [ 'aioseo_title', 'aioseo_description' ], true );
+	}
+
+	/**
 	 * Starts an output buffer to capture the HTML head.
 	 */
 	public function start_buffer() {
@@ -325,102 +369,165 @@ class ClickRank_AI_SEO_Compat {
 	}
 
 	/**
-	 * Ends the buffer, cleans out other schema, adds our own, and prints.
+	 * Ends the wp_head buffer and swaps in ClickRank's values.
 	 *
-	 * @param string $our_schema The schema provided by ClickRank.ai.
+	 * The buffer holds only what wp_head printed (no <head> tags). Only a
+	 * field ClickRank has a value for is touched: its duplicates are removed
+	 * and ClickRank's tag is added. Everything else the site and its SEO
+	 * plugin print stays as it was: og:image, twitter:image, and every
+	 * JSON-LD block whose @type ClickRank's schema does not replace
+	 * (3.3.5 stripped them all, even with nothing to put back).
+	 *
+	 * @param string $our_schema JSON-LD as stored (a JSON string).
 	 */
 	public function end_buffer_and_clean( $our_schema, $our_description = '', $our_canonical = '', $our_title = '' ) {
-		$html = ob_get_clean();
+		if ( ob_get_level() < 1 ) {
+			return;
+		}
+		$html     = (string) ob_get_clean();
+		$original = $html;
 
-		if ( empty( $html ) ) {
+		$schema = '';
+		$types  = [];
+		if ( ! empty( $our_schema ) ) {
+			$decoded = json_decode( (string) $our_schema, true );
+			if ( is_array( $decoded ) && JSON_ERROR_NONE === json_last_error() ) {
+				$schema = wp_json_encode( $decoded, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG );
+				$types  = self::schema_types( $decoded );
+			}
+		}
+
+		$tags = '';
+
+		if ( '' !== $schema ) {
+			// Drop only the blocks describing what ours describes (same @type), keep the rest.
+			$html  = preg_replace_callback( '/<script\b[^>]*type\s*=\s*["\']application\/ld\+json["\'][^>]*>([\s\S]*?)<\/script>/i', function ( $m ) use ( $types ) {
+				if ( false !== strpos( $m[0], 'data-source="clickrank-ai"' ) ) {
+					return '';
+				}
+				$theirs = json_decode( trim( $m[1] ), true );
+				if ( ! is_array( $theirs ) || ! array_intersect( self::schema_types( $theirs ), $types ) ) {
+					return $m[0];
+				}
+				// A graph (Yoast, Rank Math) keeps its other nodes: Organization, WebSite, breadcrumbs.
+				if ( isset( $theirs['@graph'] ) && is_array( $theirs['@graph'] ) ) {
+					$kept = array_values( array_filter( $theirs['@graph'], function ( $node ) use ( $types ) {
+						return ! array_intersect( self::schema_types( $node ), $types );
+					} ) );
+					if ( $kept ) {
+						$theirs['@graph'] = $kept;
+						// Plain concatenation: JSON as a regex replacement would read "$1" in it as a back-reference.
+						return substr( $m[0], 0, strpos( $m[0], '>' ) + 1 ) . wp_json_encode( $theirs, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE | JSON_HEX_TAG ) . '</script>';
+					}
+				}
+				return '';
+			}, $html );
+			$tags .= '<script type="application/ld+json" class="clickrank-ai-schema" data-source="clickrank-ai">' . $schema . '</script>' . "\n";
+		}
+
+		if ( ! empty( $our_description ) ) {
+			$desc  = esc_attr( html_entity_decode( wp_strip_all_tags( $our_description ), ENT_QUOTES, 'UTF-8' ) );
+			$html  = self::drop_meta( $html, [ 'name="description"', 'property="og:description"', 'name="twitter:description"' ] );
+			$tags .= '<meta name="description" content="' . $desc . '">' . "\n"
+				. '<meta property="og:description" content="' . $desc . '">' . "\n"
+				. '<meta name="twitter:description" content="' . $desc . '">' . "\n";
+		}
+
+		if ( ! empty( $our_canonical ) ) {
+			$canonical = esc_url( $our_canonical );
+			$html      = is_string( $html ) ? preg_replace( '/<link\b[^>]*rel\s*=\s*["\']canonical["\'][^>]*>\s*/i', '', $html ) : $html;
+			$html      = self::drop_meta( $html, [ 'property="og:url"' ] );
+			$tags     .= '<link rel="canonical" href="' . $canonical . '" />' . "\n" . '<meta property="og:url" content="' . $canonical . '" />' . "\n";
+		}
+
+		if ( ! empty( $our_title ) ) {
+			$title = esc_attr( html_entity_decode( wp_strip_all_tags( $our_title ), ENT_QUOTES, 'UTF-8' ) );
+			$html  = self::drop_meta( $html, [ 'property="og:title"', 'name="twitter:title"' ] );
+			$tags .= '<meta property="og:title" content="' . $title . '">' . "\n" . '<meta name="twitter:title" content="' . $title . '">' . "\n";
+		}
+
+		// A regex that failed (backtrack limit) returns null: print what WordPress printed.
+		// The result can only lose the tags we replace, never most of the head.
+		if ( ! is_string( $html ) || ( strlen( $original ) > 0 && strlen( $html ) < strlen( $original ) * 0.5 && strlen( $original ) > 2000 ) ) {
+			ClickRank_AI_Logger::error( 'Head tags could not be processed; printed unchanged' );
+			echo $original; // phpcs:ignore WordPress.Security.EscapeOutput -- WordPress's own head output.
 			return;
 		}
 
-		// COMPREHENSIVE META TAG REMOVAL - Remove ALL duplicate meta tags
-		// This ensures no conflicts with Yoast, RankMath, AIOSEO, themes, or other plugins
+		echo $html . $tags; // phpcs:ignore WordPress.Security.EscapeOutput -- escaped above.
+	}
 
-		// 1. Remove ALL schema markup (from any source)
-		$html = preg_replace( '/<script[^>]*type=["\']application\/ld\+json["\'][^>]*>.*?<\/script>/is', '', $html );
-
-		// 2. Remove ALL meta descriptions
-		$html = preg_replace( '/<meta[^>]+name=["\']description["\'][^>]*>/i', '', $html );
-
-		// 3. Remove ALL canonical tags
-		$html = preg_replace( '/<link[^>]+rel=["\']canonical["\'][^>]*>/i', '', $html );
-
-		// 4. Remove ALL Open Graph meta tags
-		$html = preg_replace( '/<meta[^>]+property=["\']og:title["\'][^>]*>/i', '', $html );
-		$html = preg_replace( '/<meta[^>]+property=["\']og:description["\'][^>]*>/i', '', $html );
-		$html = preg_replace( '/<meta[^>]+property=["\']og:url["\'][^>]*>/i', '', $html );
-		$html = preg_replace( '/<meta[^>]+property=["\']og:type["\'][^>]*>/i', '', $html );
-		$html = preg_replace( '/<meta[^>]+property=["\']og:image["\'][^>]*>/i', '', $html );
-
-		// 5. Remove ALL Twitter Card meta tags
-		$html = preg_replace( '/<meta[^>]+name=["\']twitter:title["\'][^>]*>/i', '', $html );
-		$html = preg_replace( '/<meta[^>]+name=["\']twitter:description["\'][^>]*>/i', '', $html );
-		$html = preg_replace( '/<meta[^>]+name=["\']twitter:card["\'][^>]*>/i', '', $html );
-		$html = preg_replace( '/<meta[^>]+name=["\']twitter:image["\'][^>]*>/i', '', $html );
-
-		// Log removal for debugging
-		ClickRank_AI_Logger::debug( 'Removed all duplicate meta tags and schema to prevent conflicts' );
-
-		// NOW ADD OUR CLEAN META TAGS (only one of each)
-		$meta_tags = '';
-
-		// Title for social media (if provided)
-		if ( ! empty( $our_title ) ) {
-			$clean_title = esc_attr( html_entity_decode( wp_strip_all_tags( $our_title ), ENT_QUOTES, 'UTF-8' ) );
-			$meta_tags .= '<meta property="og:title" content="' . $clean_title . '">' . "\n";
-			$meta_tags .= '<meta name="twitter:title" content="' . $clean_title . '">' . "\n";
+	/**
+	 * Clears a post from WordPress's object cache and from the page cache
+	 * plugins most sites run, so a change shows at once instead of when the
+	 * cached page expires. Each call runs only when that plugin is active.
+	 *
+	 * @param int $post_id 0 for the home page (the whole cache is cleared where only that is possible).
+	 */
+	public static function purge_caches( $post_id = 0 ) {
+		$post_id = (int) $post_id;
+		if ( $post_id ) {
+			clean_post_cache( $post_id );
 		}
-
-		// Meta description
-		if ( ! empty( $our_description ) ) {
-			$clean_desc = esc_attr( html_entity_decode( wp_strip_all_tags( $our_description ), ENT_QUOTES, 'UTF-8' ) );
-			$meta_tags .= '<meta name="description" content="' . $clean_desc . '">' . "\n";
-			$meta_tags .= '<meta property="og:description" content="' . $clean_desc . '">' . "\n";
-			$meta_tags .= '<meta name="twitter:description" content="' . $clean_desc . '">' . "\n";
+		if ( function_exists( 'rocket_clean_post' ) && $post_id ) {
+			rocket_clean_post( $post_id );
+		} elseif ( function_exists( 'rocket_clean_home' ) ) {
+			rocket_clean_home();
 		}
-
-		// Canonical URL + Open Graph URL
-		if ( ! empty( $our_canonical ) ) {
-			$clean_canonical = esc_url( $our_canonical );
-			$meta_tags .= '<link rel="canonical" href="' . $clean_canonical . '" />' . "\n";
-			$meta_tags .= '<meta property="og:url" content="' . $clean_canonical . '" />' . "\n";
+		do_action( 'litespeed_purge_post', $post_id ); // LiteSpeed Cache.
+		if ( function_exists( 'w3tc_flush_post' ) && $post_id ) {
+			w3tc_flush_post( $post_id );
 		}
-
-		// Open Graph type
-		if ( is_front_page() ) {
-			$meta_tags .= '<meta property="og:type" content="website" />' . "\n";
-		} else {
-			$meta_tags .= '<meta property="og:type" content="article" />' . "\n";
+		if ( function_exists( 'wp_cache_post_change' ) && $post_id ) {
+			wp_cache_post_change( $post_id ); // WP Super Cache.
 		}
+		if ( function_exists( 'wpfc_clear_post_cache_by_id' ) && $post_id ) {
+			wpfc_clear_post_cache_by_id( $post_id ); // WP Fastest Cache.
+		}
+		if ( function_exists( 'sg_cachepress_purge_cache' ) ) {
+			sg_cachepress_purge_cache( $post_id ? get_permalink( $post_id ) : home_url( '/' ) ); // SiteGround.
+		}
+		do_action( 'cache_enabler_clear_page_cache_by_post', $post_id ); // Cache Enabler.
+	}
 
-		// Twitter card type
-		$meta_tags .= '<meta name="twitter:card" content="summary_large_image" />' . "\n";
-
-		// Schema markup
-		if ( ! empty( $our_schema ) ) {
-			$decoded = json_decode( $our_schema, true );
-			if ( null !== $decoded && json_last_error() === JSON_ERROR_NONE ) {
-				// Properly escape the JSON for HTML context
-				$escaped_schema = wp_json_encode( $decoded, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
-				$meta_tags .= '<script type="application/ld+json" class="clickrank-ai-schema" data-source="clickrank-ai">' . $escaped_schema . '</script>' . "\n";
-				ClickRank_AI_Logger::debug( 'Added ClickRank schema to page' );
+	/**
+	 * Every @type in a JSON-LD value, through @graph and lists.
+	 *
+	 * @return string[]
+	 */
+	private static function schema_types( $node ) {
+		$types = [];
+		if ( ! is_array( $node ) ) {
+			return $types;
+		}
+		if ( isset( $node['@type'] ) ) {
+			foreach ( (array) $node['@type'] as $type ) {
+				if ( is_string( $type ) ) {
+					$types[] = $type;
+				}
 			}
 		}
-
-		// Insert all meta tags before closing </head>
-		if ( ! empty( $meta_tags ) ) {
-			$pos = strripos( $html, '</head>' );
-			if ( false !== $pos ) {
-				$html = substr_replace( $html, $meta_tags, $pos, 0 );
-			} else {
-				$html .= $meta_tags;
-			}
+		$children = isset( $node['@graph'] ) && is_array( $node['@graph'] ) ? $node['@graph'] : ( array_keys( $node ) === range( 0, count( $node ) - 1 ) ? $node : [] );
+		foreach ( $children as $child ) {
+			$types = array_merge( $types, self::schema_types( $child ) );
 		}
+		return array_values( array_unique( $types ) );
+	}
 
-		echo $html;
+	/** Removes <meta> tags carrying any of the given name/property attributes (either quote style). */
+	private static function drop_meta( $html, $attributes ) {
+		if ( ! is_string( $html ) ) {
+			return $html;
+		}
+		foreach ( $attributes as $attribute ) {
+			list( $key, $value ) = explode( '=', $attribute, 2 );
+			$value               = trim( $value, '"' );
+			if ( ! is_string( $html ) ) {
+				return null;
+			}
+			$html                = preg_replace( '/<meta\b[^>]*\b' . $key . '\s*=\s*["\']' . preg_quote( $value, '/' ) . '["\'][^>]*>\s*/i', '', $html );
+		}
+		return $html;
 	}
 
 	/**
@@ -439,7 +546,7 @@ class ClickRank_AI_SEO_Compat {
 			$html = preg_replace( '/<meta[^>]+name=["\']description["\'][^>]*>/i', '', $html );
 			
 			// Add our meta description
-			$meta_tag = '<meta name="description" content="' . esc_attr( $clean_description ) . '>' . "\n";
+			$meta_tag = '<meta name="description" content="' . esc_attr( $clean_description ) . '">' . "\n";
 			
 			// Insert before closing head tag or at the end
 			$pos = strripos( $html, '</head>' );
@@ -452,7 +559,7 @@ class ClickRank_AI_SEO_Compat {
 		} else {
 			// If no buffer content, just output our meta tag directly
 			if ( ! empty( $clean_description ) ) {
-				echo '<meta name="description" content="' . esc_attr( $clean_description ) . '>' . "\n";
+				echo '<meta name="description" content="' . esc_attr( $clean_description ) . '">' . "\n";
 			}
 		}
 	}

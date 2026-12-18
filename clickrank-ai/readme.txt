@@ -3,7 +3,7 @@ Contributors: clickrank
 Tags: seo, ai, automation, SEO automation,wordpress SEP, title, meta description, taxonomy, categories, tags 
 Requires at least: 5.8
 Tested up to: 6.8
-Stable tag: 3.3.5
+Stable tag: 3.4.0
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -84,6 +84,22 @@ The `uninstall.php` script will clean up all plugin data, including your saved A
 3.  The detailed Logs tab, showing a transparent history of all webhook activity from the ClickRank.ai platform.
 
 == Changelog ==
+
+= 3.4.0 =
+* New: ClickRank can publish the articles it writes as WordPress posts (title, body, excerpt, tags, featured image, SEO title and description for Yoast, Rank Math and All in One SEO, and JSON-LD).
+* New: Republishing an article updates the same post; a send that is retried never creates a second post.
+* Security: Publishing uses the same key check as optimizations, and only ever updates posts ClickRank created.
+* Bugfix: The page head is no longer stripped: only a field ClickRank has a value for is replaced. Other schema, og:image and twitter:image stay; schema blocks are replaced only when ClickRank's describes the same type.
+* Bugfix: Undo returns the site's own title, description and image alt from before ClickRank's first change, even after several changes.
+* Bugfix: Undoing one image's alt text no longer undoes every change on the page.
+* Bugfix: A reverted field stops being served (the URL table kept serving it).
+* Bugfix: An alt text set for an image on every page is applied and undone.
+* Bugfix: An alt text no longer renames the image in the media library.
+* Bugfix: Fixes saved for http://, www. or a non-Latin address are served on the page WordPress shows (they matched only the exact address).
+* Bugfix: A page is found when ClickRank's address differs from WordPress's in scheme, host or encoding; a slug only matches public, published content.
+* Compatibility: SEOPress and The SEO Framework titles and descriptions are replaced like Yoast, Rank Math and All in One SEO.
+* Compatibility: Schema from Yoast or Rank Math keeps its other parts (Organization, WebSite, breadcrumbs) when ClickRank replaces one type.
+* Compatibility: Page caches (WP Rocket, LiteSpeed, W3 Total Cache, WP Super Cache, WP Fastest Cache, SiteGround, Cache Enabler) are cleared for a page when ClickRank changes it.
 
 = 3.3.5 =
 * Major Enhancement: Fixed duplicate meta tags that were appearing on pages - now only ONE of each tag appears!
