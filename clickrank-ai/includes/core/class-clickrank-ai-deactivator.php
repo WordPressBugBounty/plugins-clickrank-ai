@@ -186,7 +186,8 @@ class ClickRank_AI_Deactivator {
 			'_clickrank_ai_revert_data',
 			'_clickrank_ai_canonical_url',
 			'_clickrank_ai_page_schema',
-			'_clickrank_ai_link_titles'
+			'_clickrank_ai_link_titles',
+			'_clickrank_ai_link_titles_fix'
 		];
 
 		foreach ( $meta_keys as $meta_key ) {

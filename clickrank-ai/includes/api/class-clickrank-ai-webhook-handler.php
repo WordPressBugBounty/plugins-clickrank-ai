@@ -219,6 +219,21 @@ class ClickRank_AI_Webhook_Handler {
 		$compat = new ClickRank_AI_SEO_Compat();
 		$updated = [];
 
+		// Link titles belong to the page shown as the homepage. Sent alone, nothing below applies.
+		if ( ! empty( $params['update_link_titles'] ) ) {
+			$front_page = ClickRank_AI_Link_Titles::front_page_id();
+			if ( ClickRank_AI_Link_Titles::turn_on( $front_page ) ) {
+				$updated[] = 'links';
+			}
+			if ( ! array_diff( array_keys( $params ), [ 'page_url', 'update_link_titles' ] ) ) {
+				if ( empty( $updated ) ) {
+					return $this->error_response( 'No updates applied', 400 );
+				}
+				ClickRank_AI_SEO_Compat::purge_caches( $front_page );
+				return $this->success_response( 'Homepage updated', [ 'fields' => $updated ] );
+			}
+		}
+
 		// PHASE 1: Write to URL-based table (new system)
 		require_once CLICKRANK_AI_PLUGIN_DIR . 'includes/utils/class-clickrank-ai-seo-data-manager.php';
 		$url_data = [];
@@ -368,6 +383,9 @@ class ClickRank_AI_Webhook_Handler {
 		if ( get_option( 'clickrank_ai_enable_link_title_opt' ) && ! empty( $params['link_titles'] ) ) {
 			$revert_data['link_titles'] = get_post_meta( $post_id, '_clickrank_ai_link_titles', true );
 			update_post_meta( $post_id, '_clickrank_ai_link_titles', $params['link_titles'] );
+			$updated[] = 'links';
+		}
+		if ( ! empty( $params['update_link_titles'] ) && ClickRank_AI_Link_Titles::turn_on( $post_id ) && ! in_array( 'links', $updated, true ) ) {
 			$updated[] = 'links';
 		}
 
@@ -522,6 +540,15 @@ class ClickRank_AI_Webhook_Handler {
 	 * Revert homepage changes
 	 */
 	private function revert_homepage( $params ) {
+		// Only link titles: the homepage's title, description and undo data stay as they are.
+		$front_page = ClickRank_AI_Link_Titles::front_page_id();
+		if ( $this->reverts_only_link_titles( $params ) ) {
+			return $this->revert_link_titles( $front_page );
+		}
+		if ( empty( $params['fields'] ) || array_intersect( $params['fields'], ClickRank_AI_Link_Titles::REVERT_FIELDS ) ) {
+			ClickRank_AI_Link_Titles::turn_off( $front_page );
+		}
+
 		$revert_data = get_option( '_clickrank_ai_homepage_revert_data', [] );
 		
 		if ( empty( $revert_data ) ) {
@@ -575,6 +602,15 @@ class ClickRank_AI_Webhook_Handler {
 	 * Revert post changes
 	 */
 	private function revert_post( $post_id, $params ) {
+		if ( empty( $params['target'] ) ) {
+			if ( $this->reverts_only_link_titles( $params ) ) {
+				return $this->revert_link_titles( $post_id );
+			}
+			if ( empty( $params['fields'] ) || array_intersect( $params['fields'], ClickRank_AI_Link_Titles::REVERT_FIELDS ) ) {
+				ClickRank_AI_Link_Titles::turn_off( $post_id );
+			}
+		}
+
 		$revert_data = get_post_meta( $post_id, '_clickrank_ai_revert_data', true );
 		if ( empty( $revert_data ) ) {
 			return $this->error_response( 'No revert data found', 404 );
@@ -650,6 +686,24 @@ class ClickRank_AI_Webhook_Handler {
 		return empty( $reverted )
 			? $this->error_response( 'No fields reverted', 400 )
 			: $this->success_response( "Post {$post_id} reverted", [ 'fields' => $reverted ] );
+	}
+
+	/** Whether an undo names link titles and nothing else. */
+	private function reverts_only_link_titles( $params ) {
+		return ! empty( $params['fields'] ) && ! array_diff( $params['fields'], ClickRank_AI_Link_Titles::REVERT_FIELDS );
+	}
+
+	/** Undoes link titles on a post, with the url => title list an older ClickRank could store. */
+	private function revert_link_titles( $post_id ) {
+		if ( ! $post_id ) {
+			return $this->error_response( 'No revert data found', 404 );
+		}
+		// Already off is what was asked for: an undo sent twice is not an error.
+		ClickRank_AI_Link_Titles::turn_off( $post_id );
+		delete_post_meta( $post_id, '_clickrank_ai_link_titles' );
+		ClickRank_AI_SEO_Compat::purge_caches( $post_id );
+
+		return $this->success_response( "Post {$post_id} reverted", [ 'fields' => [ 'links' ] ] );
 	}
 
 	/**
@@ -827,6 +881,9 @@ class ClickRank_AI_Webhook_Handler {
 		}
 		if ( isset( $params['link_titles'] ) && is_array( $params['link_titles'] ) ) {
 			$sanitized['link_titles'] = $this->sanitize_link_titles( $params['link_titles'] );
+		}
+		if ( isset( $params['update_link_titles'] ) && true === filter_var( $params['update_link_titles'], FILTER_VALIDATE_BOOLEAN ) ) {
+			$sanitized['update_link_titles'] = true;
 		}
 
 		return $sanitized;

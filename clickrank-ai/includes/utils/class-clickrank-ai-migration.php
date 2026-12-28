@@ -311,6 +311,7 @@ class ClickRank_AI_Migration {
 			'_clickrank_ai_page_schema',
 			'_clickrank_ai_canonical_url',
 			'_clickrank_ai_link_titles',
+			'_clickrank_ai_link_titles_fix',
 			'_clickrank_ai_revert_data'
 		];
 

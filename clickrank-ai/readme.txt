@@ -3,7 +3,7 @@ Contributors: clickrank
 Tags: seo, ai, automation, SEO automation,wordpress SEP, title, meta description, taxonomy, categories, tags 
 Requires at least: 5.8
 Tested up to: 6.8
-Stable tag: 3.4.1
+Stable tag: 3.4.2
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -84,6 +84,11 @@ The `uninstall.php` script will clean up all plugin data, including your saved A
 3.  The detailed Logs tab, showing a transparent history of all webhook activity from the ClickRank.ai platform.
 
 == Changelog ==
+
+= 3.4.2 =
+* Bugfix: Link titles applied in ClickRank now reach the site. Every link without a title gets one from its own text, in the content, in menus, and in headers and footers built with blocks or Elementor. Nothing in your saved content changes.
+* Bugfix: Undoing link titles works, and on the homepage it no longer clears the homepage title and description.
+* Bugfix: Sync Data brings link titles too.
 
 = 3.4.1 =
 * Bugfix: Stray text such as `<?xml encoding="UTF-8">` or `</body></html>?>` no longer appears in the page (for example between a block-built header and the content). Applying image alt text now gives back the same piece of content it was handed, with nothing wrapped around it.
@@ -176,6 +181,9 @@ The `uninstall.php` script will clean up all plugin data, including your saved A
 * Major Refactor: Complete rewrite for a more professional and scalable architecture.
 
 == Upgrade Notice ==
+
+= 3.4.2 =
+Link titles applied in ClickRank now show on your site, and can be undone.
 
 = 3.4.1 =
 Fixes stray text (`</body></html>?>`) that 3.4.0 could print between the header and the content on sites whose header or footer is built from blocks. Recommended for everyone on 3.4.0.

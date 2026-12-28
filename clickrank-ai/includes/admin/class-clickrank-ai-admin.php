@@ -276,6 +276,9 @@ class ClickRank_AI_Admin {
 			$reverted++;
 		}
 
+		// Link titles are a switch per page, with no undo data of their own.
+		delete_post_meta_by_key( ClickRank_AI_Link_Titles::META_KEY );
+
 		// Revert homepage from stored data or clear
 		$homepage_revert_data = get_option( '_clickrank_ai_homepage_revert_data', [] );
 		

@@ -247,6 +247,10 @@ class ClickRank_AI_API_Sender {
 			$updated++;
 		}
 
+		if ( ! empty( $data['update_link_titles'] ) && ClickRank_AI_Link_Titles::turn_on( ClickRank_AI_Link_Titles::front_page_id() ) ) {
+			$updated++;
+		}
+
 		if ( $updated > 0 ) {
 			ClickRank_AI_Logger::info( "Homepage updated: {$updated} fields" );
 			return true;
@@ -328,6 +332,11 @@ class ClickRank_AI_API_Sender {
 			if ( self::update_images( $data['image_optimizations'] ) ) {
 				$updated++;
 			}
+		}
+
+		// Link titles
+		if ( ! empty( $data['update_link_titles'] ) && ClickRank_AI_Link_Titles::turn_on( $post_id ) ) {
+			$updated++;
 		}
 
 		// Save revert data
