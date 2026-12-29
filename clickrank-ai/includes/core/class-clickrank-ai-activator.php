@@ -12,7 +12,7 @@
 
 class ClickRank_AI_Activator {
 
-	private const DB_VERSION = '3.3.5';
+	private const DB_VERSION = '3.4.3';
 
 	/**
 	 * Main activation method
@@ -137,12 +137,30 @@ class ClickRank_AI_Activator {
 		}
 	}
 
+	private static function table_exists( $table_name ) {
+		global $wpdb;
+		return $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->esc_like( $table_name ) ) ) === $table_name;
+	}
+
 	/**
 	 * Upgrade database schema
 	 */
 	private static function upgrade_database( $from_version ) {
 		global $wpdb;
 		$table_name = $wpdb->prefix . 'clickrank_ai_logs';
+
+		// A site of a network where the plugin was activated for all sites never ran activate().
+		// The logs table comes first: creating the other one writes a log line.
+		$has_logs = self::table_exists( $table_name );
+		if ( ! $has_logs ) {
+			self::create_logs_table();
+		}
+		if ( ! self::table_exists( $wpdb->prefix . 'clickrank_ai_seo_data' ) ) {
+			self::create_seo_data_table();
+		}
+		if ( ! $has_logs ) {
+			return;
+		}
 
 		// Upgrade from versions before 3.2.0
 		if ( version_compare( $from_version, '3.2.0', '<' ) ) {
@@ -166,7 +184,7 @@ class ClickRank_AI_Activator {
 			}
 
 			// Update time column default
-			$wpdb->query( "ALTER TABLE {$table_name} ALTER COLUMN time SET DEFAULT CURRENT_TIMESTAMP" );
+			$wpdb->query( "ALTER TABLE {$table_name} MODIFY COLUMN time datetime NOT NULL DEFAULT CURRENT_TIMESTAMP" );
 		}
 	}
 }

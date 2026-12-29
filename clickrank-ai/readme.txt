@@ -3,7 +3,7 @@ Contributors: clickrank
 Tags: seo, ai, automation, SEO automation,wordpress SEP, title, meta description, taxonomy, categories, tags 
 Requires at least: 5.8
 Tested up to: 6.8
-Stable tag: 3.4.2
+Stable tag: 3.4.3
 Requires PHP: 7.4
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
@@ -84,6 +84,10 @@ The `uninstall.php` script will clean up all plugin data, including your saved A
 3.  The detailed Logs tab, showing a transparent history of all webhook activity from the ClickRank.ai platform.
 
 == Changelog ==
+
+= 3.4.3 =
+* Bugfix: Activating the plugin on a new site no longer causes database errors or the "unexpected output" notice.
+* Bugfix: Sites in a WordPress network where the plugin was activated for the whole network now get their ClickRank tables.
 
 = 3.4.2 =
 * Bugfix: Link titles applied in ClickRank now reach the site. Every link without a title gets one from its own text, in the content, in menus, and in headers and footers built with blocks or Elementor. Nothing in your saved content changes.
@@ -181,6 +185,9 @@ The `uninstall.php` script will clean up all plugin data, including your saved A
 * Major Refactor: Complete rewrite for a more professional and scalable architecture.
 
 == Upgrade Notice ==
+
+= 3.4.3 =
+Fixes database errors when the plugin is activated on a new site.
 
 = 3.4.2 =
 Link titles applied in ClickRank now show on your site, and can be undone.

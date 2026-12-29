@@ -20,7 +20,6 @@ class ClickRank_AI {
 
 		$this->load_dependencies();
 		$this->define_hooks();
-		$this->maybe_upgrade_database();
 		$this->schedule_maintenance();
 	}
 
@@ -80,6 +79,10 @@ class ClickRank_AI {
 		$article_publisher = new ClickRank_AI_Article_Publisher( $webhook_handler );
 		add_action( 'rest_api_init', [ $article_publisher, 'register_routes' ] );
 
+		// Tables, before anything else on admin_init reads them. Never from the constructor:
+		// that also runs while WordPress is activating the plugin, before its tables exist.
+		add_action( 'admin_init', [ $this, 'maybe_upgrade_database' ], 1 );
+
 		// Automatic updates, offered once (admin_init: after an upgrade or an activation).
 		add_action( 'admin_init', [ $this, 'maybe_enable_auto_updates' ] );
 
@@ -111,11 +114,9 @@ class ClickRank_AI {
 	/**
 	 * Check and upgrade database if needed
 	 */
-	private function maybe_upgrade_database() {
-		if ( is_admin() && get_option( 'clickrank_ai_db_version' ) !== '3.3.2' ) {
-			require_once CLICKRANK_AI_PLUGIN_DIR . 'includes/core/class-clickrank-ai-activator.php';
-			ClickRank_AI_Activator::maybe_upgrade_db();
-		}
+	public function maybe_upgrade_database() {
+		require_once CLICKRANK_AI_PLUGIN_DIR . 'includes/core/class-clickrank-ai-activator.php';
+		ClickRank_AI_Activator::maybe_upgrade_db();
 	}
 
 	/**
