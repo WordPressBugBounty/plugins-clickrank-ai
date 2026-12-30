@@ -81,8 +81,8 @@ class ClickRank_AI_SEO_Compat {
 		// REMOVED: Schema output moved to end_buffer_and_clean() to avoid duplicates
 		// Schema will be added through the buffer cleaning process
 
-		if ( ! empty( $canonical ) ) {
-			$this->override_canonical( $canonical );
+		if ( ! empty( $canonical ) && get_option( 'clickrank_ai_enable_canonical_opt' ) ) {
+			$this->override_canonical( self::current_canonical( $canonical, home_url( '/' ) ) );
 		}
 
 		// NOTE: Schema is NOT added here to avoid duplicates
@@ -573,6 +573,27 @@ class ClickRank_AI_SEO_Compat {
 		}
 	}
 
+
+	/**
+	 * The canonical to print for the page being shown. ClickRank only ever
+	 * points a page at itself, so a stored address that is no longer the
+	 * page's own (its slug changed, the site moved to www or https) gives way
+	 * to the address WordPress has now.
+	 *
+	 * @param string $stored  The address ClickRank saved.
+	 * @param string $current The page's address now; empty when unknown.
+	 * @return string
+	 */
+	public static function current_canonical( $stored, $current ) {
+		if ( empty( $stored ) || empty( $current ) ) {
+			return (string) $stored;
+		}
+		require_once CLICKRANK_AI_PLUGIN_DIR . 'includes/utils/class-clickrank-ai-seo-data-manager.php';
+
+		return ClickRank_AI_SEO_Data_Manager::normalize_url( $stored ) === ClickRank_AI_SEO_Data_Manager::normalize_url( $current )
+			? $stored
+			: $current;
+	}
 
 	public function override_canonical( $canonical_url ) {
 		if ( empty( $canonical_url ) ) {

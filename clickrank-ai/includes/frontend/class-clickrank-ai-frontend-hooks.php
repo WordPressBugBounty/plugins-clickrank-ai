@@ -304,7 +304,7 @@ class ClickRank_AI_Frontend_Hooks {
 		}
 
 		if ( ! empty( $canonical_url ) ) {
-			$this->compat->override_canonical( $canonical_url );
+			$this->compat->override_canonical( ClickRank_AI_SEO_Compat::current_canonical( $canonical_url, $this->get_current_url() ) );
 		}
 	}
 
@@ -427,6 +427,18 @@ class ClickRank_AI_Frontend_Hooks {
 				}
 			}
 		}
+
+		// A switch that is off in Settings hands its field back to the site and its SEO plugin.
+		if ( ! get_option( 'clickrank_ai_enable_schema_opt' ) ) {
+			$schema = '';
+		}
+		if ( ! get_option( 'clickrank_ai_enable_meta_opt' ) ) {
+			$description = '';
+		}
+		if ( ! get_option( 'clickrank_ai_enable_title_opt' ) ) {
+			$title = '';
+		}
+		$canonical = get_option( 'clickrank_ai_enable_canonical_opt' ) ? ClickRank_AI_SEO_Compat::current_canonical( $canonical, $current_url ) : '';
 
 		// Pass ALL meta data to buffer cleaner
 		// This ensures we remove ALL duplicates and add only ClickRank's clean meta tags
